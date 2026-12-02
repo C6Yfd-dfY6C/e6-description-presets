@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         e6* Description Presets
 // @namespace    https://github.com/C6Yfd-dfY6C/e6-description-presets
-// @version      1.1.2
+// @version      1.1.3
 // @description  Add your own custom preset description text easily to posts on e621, e6AI, and Blep.
 // @author       C6Yfd-dfY6C, Qwen 3.8 27B
 // @homepageURL  https://github.com/C6Yfd-dfY6C/e6-description-presets
@@ -24,7 +24,7 @@
   'use strict';
 
   // Keep in sync with @version above.
-  const SCRIPT_VERSION = '1.1.2';
+  const SCRIPT_VERSION = '1.1.3';
 
   /* ======================================================================
    *  DEFAULT PRESETS (seed values)
@@ -379,7 +379,8 @@
     // explicit tracks — guaranteeing they render under the footer line.
     if (getComputedStyle(host).display.startsWith('grid')) {
       const tracks = getComputedStyle(host).gridTemplateRows.split(/\s+/).filter(Boolean);
-      chipGroup.style.gridRowStart = tracks.length ? String(tracks.length + 1) : '';
+      const wantRow = tracks.length ? String(tracks.length + 1) : '';
+      if (chipGroup.style.gridRowStart !== wantRow) chipGroup.style.gridRowStart = wantRow;
     }
 
     // Place chips below the "DText formatting supported" / character-counter row.
@@ -424,11 +425,31 @@
     applyChipColorTheme();
     refreshChipButtons();
 
-    const mo = new MutationObserver(() => {
+    const mo = new MutationObserver((records) => {
+      // Ignore changes caused by our own UI so attribute observing cannot loop.
+      const foreign = records.some((r) => {
+        const t = r.target;
+        const el = t && t.nodeType === 1 ? t : (t && t.parentElement);
+        return !(el && el.closest && el.closest('#e6dp-chips, #e6dp-panel, #e6dp-presets'));
+      });
+      if (!foreign) return;
       if (pinTimer) return;
       pinTimer = setTimeout(() => { pinTimer = null; pinTrigger(); syncChips(); }, 0);
     });
-    mo.observe(document.documentElement, { childList: true, subtree: true });
+    // Also watch attribute changes: the comment form is hidden (display:none)
+    // until "Post comment" is clicked and is revealed by a style change, which a
+    // childList-only observer never sees.
+    mo.observe(document.documentElement, {
+      childList: true, subtree: true,
+      attributes: true, attributeFilter: ['style', 'class', 'hidden'],
+    });
+
+    // Safety nets: re-sync shortly after any click/focus (e.g. "Post comment",
+    // "Reply"), and lightly on post pages while the tab is visible.
+    const resyncSoon = () => { [0, 100, 300, 800].forEach((d) => setTimeout(syncChips, d)); };
+    document.addEventListener('click', resyncSoon, true);
+    document.addEventListener('focusin', resyncSoon, true);
+    setInterval(() => { if (!document.hidden && isPostPage()) syncChips(); }, 1000);
 
     panel = document.createElement('div');
     panel.id = 'e6dp-panel';
